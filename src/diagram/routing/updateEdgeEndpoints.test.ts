@@ -143,4 +143,45 @@ describe('updateEdgeEndpoints post-passes', () => {
     updateEdgeEndpoints(cy, cy.getElementById('e2') as never, {}, tableById, DISPLAY, true);
     expect(countOverlaps(routesOf(cy))).toBe(0);
   });
+
+  it('uses pristine elkRoute directly in static pass and falls back when collapsed or live', () => {
+    const { cy, tableById } = buildFixture();
+    const e0 = cy.getElementById('e0');
+    // Pre-compute exact live endpoints for e0 (a right -> b left), then stash a
+    // distinct ELK vertical corridor at x=265 (not the 200 midpoint).
+    updateEdgeEndpoints(cy, e0 as never, {}, tableById, DISPLAY);
+    const baseline = routeToPoints(e0.data('routePoints') as string);
+    const srcPt = baseline[0];
+    const tgtPt = baseline[baseline.length - 1];
+    e0.data('elkRoute', {
+      points: [srcPt, { x: 265, y: srcPt.y }, { x: 265, y: tgtPt.y }, tgtPt],
+      srcSide: 'right',
+      tgtSide: 'left',
+      srcPortY: srcPt.y - e0.source().position().y,
+      tgtPortY: tgtPt.y - e0.target().position().y,
+      srcDockOff: {
+        x: srcPt.x - e0.source().position().x,
+        y: srcPt.y - e0.source().position().y,
+      },
+      tgtDockOff: {
+        x: tgtPt.x - e0.target().position().x,
+        y: tgtPt.y - e0.target().position().y,
+      },
+    });
+
+    // Static pass honors ELK's x=265 lane verbatim.
+    updateEdgeEndpoints(cy, e0 as never, {}, tableById, DISPLAY, false, {});
+    const staticPts = routeToPoints(e0.data('routePoints') as string);
+    expect(staticPts.some((p) => Math.abs(p.x - 265) < 0.6)).toBe(true);
+
+    // Collapsing table `a` shifts its port Y, transparently invalidating elkRoute.
+    updateEdgeEndpoints(cy, e0 as never, { a: true }, tableById, DISPLAY, false, {});
+    const collapsedPts = routeToPoints(e0.data('routePoints') as string);
+    expect(collapsedPts.some((p) => Math.abs(p.x - 265) < 0.6)).toBe(false);
+
+    // liveRoute=true (e.g. after dragging) also bypasses static elkRoute.
+    updateEdgeEndpoints(cy, e0 as never, {}, tableById, DISPLAY, true, {});
+    const livePts = routeToPoints(e0.data('routePoints') as string);
+    expect(livePts.some((p) => Math.abs(p.x - 265) < 0.6)).toBe(false);
+  });
 });

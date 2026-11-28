@@ -1,5 +1,6 @@
 import * as dagre from '@dagrejs/dagre';
-import type { Core, NodeCollection } from 'cytoscape';
+import type { Core } from 'cytoscape';
+import { placeIsolatedGrid } from './placeIsolatedGrid';
 
 /**
  * Publication ("print") layout: a *semantic* layered left-to-right arrangement
@@ -44,7 +45,6 @@ import type { Core, NodeCollection } from 'cytoscape';
 const RANK_SEP = 220; // gap between ranks (columns) -> the routing channels
 const NODE_SEP = 80; // gap between nodes within a rank
 const EDGE_SEP = 24;
-const ISO_GAP = 60; // gap around the isolated-table grid
 
 /** Per-edge ranking weight inputs. Stronger relations pull endpoints closer. */
 export interface LayoutEdgeMeta {
@@ -248,9 +248,10 @@ export function arrangeForPublication(cy: Core): void {
       }
     });
 
-    placeIsolatedGrid(isolated, maxX, maxY);
+    placeIsolatedGrid(isolated, Number.isFinite(maxX) ? Math.min(0, maxX) : 0, maxY);
 
     allEdges.forEach((e) => {
+      e.removeData('elkRoute');
       const child = e.source().id();
       const parent = e.target().id();
       if (child === parent) {
@@ -272,38 +273,5 @@ export function arrangeForPublication(cy: Core): void {
           : [];
       e.data('dagreWaypoints', interior);
     });
-  });
-}
-
-/**
- * Pack tables with no visible FK into a compact grid below the main graph, so
- * they don't get strewn through dagre's rank 0. Columns are sized to the widest
- * isolated card; rows stack downward. Pure positioning, no routing implications
- * (these tables have no edges).
- */
-function placeIsolatedGrid(isolated: NodeCollection, mainMaxX: number, mainMaxY: number): void {
-  if (isolated.length === 0) return;
-  const startY = (Number.isFinite(mainMaxY) ? mainMaxY : 0) + ISO_GAP * 2;
-  const startX = Number.isFinite(mainMaxX) ? Math.min(0, mainMaxX) : 0;
-  // Aim for a roughly square-ish block.
-  const cols = Math.max(1, Math.ceil(Math.sqrt(isolated.length)));
-  const widths = isolated.map((n) => (n.data('boxWidth') as number) ?? 240);
-  const colW = Math.max(...widths) + NODE_SEP;
-  let col = 0;
-  let rowH = 0;
-  let cursorY = startY;
-  isolated.forEach((n) => {
-    const w = (n.data('boxWidth') as number) ?? 240;
-    const h = (n.data('boxHeight') as number) ?? 80;
-    const x = startX + col * colW + w / 2;
-    const y = cursorY + h / 2;
-    n.position({ x, y });
-    rowH = Math.max(rowH, h);
-    col += 1;
-    if (col >= cols) {
-      col = 0;
-      cursorY += rowH + NODE_SEP;
-      rowH = 0;
-    }
   });
 }
