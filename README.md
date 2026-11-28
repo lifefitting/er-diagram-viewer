@@ -2,7 +2,7 @@
 
 > 把 `CREATE TABLE` / `ALTER TABLE` 脚本贴进浏览器，秒级生成可交互的 ER 图。即使脚本没写 `FOREIGN KEY`，也会按命名 + 类型 + 索引启发式推断外键关系，并允许人工确认。
 
-当前稳定基线：**v0.3.6**（发布标签 `V0.3.6`；大图性能优化、文字清晰度、三入口引导与自定义模块配色）。
+当前稳定基线：**v0.4.0**（发布标签 `v0.4.0`；ELK 分层正交布局内核、原生复合模块分块、跨模块 Hub 治理与离线单文件零破坏升级）。
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![CI](https://github.com/lifefitting/er-diagram-viewer/actions/workflows/ci.yml/badge.svg)](https://github.com/lifefitting/er-diagram-viewer/actions/workflows/ci.yml)
@@ -29,7 +29,7 @@
 - **隐式 FK 推断**：命名后缀（`_id` / `Id` 及 `_ref` / `Ref`）+ 类型一致 + 索引优先 + 同命名空间前缀匹配（`credential_ref` → `iam_credential`）+ 复合前缀兜底，分高 / 中 / 低三档置信度，每条都附"推断理由"
 - **分片表自动合并**：识别 `orders_0..orders_31` 这类按尾号水平分片的同构表，合并为单一逻辑表，避免推断阶段产生分片之间的噪声边；若同时存在同名同构基表（如 `orders` + `orders_202401…` 的分区表形态），基表一并吸收，节点保留基表原名
 - **模块与配色定制**：按 FK 邻接 + 表名前缀聚类业务模块，八套配色（沉稳 / 青瓷 / 暮光 / 高辨识 / 明快 / 柔和 / 大地 / 单色）可切换；多选表可创建自定义模块，模块色块支持预设、自选颜色及 HEX 输入，并标明色板来源
-- **出版级自动布局**：基于 dagre 的语义化「从左到右分层布局」，预留分层间隙作为布线通道，让外键尽量笔直、尽量不交叉；节点用 React HTML 覆盖层渲染（表名、注释副标题、PK / Unique / Index / FK 徽标、列类型）
+- **出版级自动布局**：默认采用异步 ELK（`elkjs`）分层正交布局引擎，支持原生复合模块分块、跨模块 Hub 超级表隔离、按字段行精准挂接端口并直通输出正交折线（含共享端口排序、双向 2-Cycle 内侧直连与按模块对齐的孤立表网格），运行异常时自动降级到 `dagre` 兜底；节点用 React HTML 覆盖层渲染（表名、注释副标题、PK / Unique / Index / FK 徽标、列类型）
 - **可编辑画布**：框选多选 + 成组拖动、手型平移模式（`Space` 拖拽 / 中键）、六档缩放（15%→100%）、画布右键快控、撤销 / 重做（位置 / 宽度 / 连线，`⌘Z`），手工布局跨刷新自动保存
 - **大图流畅交互**：画布平移、缩放和拖表时只更新必要的覆盖层几何与受影响连线，避免整棵字段树重复渲染；拖动、滚动、缩放、搜索跳转和模块定位期间在底部中央实时显示当前 FPS，停止后自动收起
 - **连线可微调**：外键连线走正交折线、自动绕开表体，穿同一间隙的多条连线自动分道（各占一条车道、不叠成一条线）；可拖拽线段中点手动微调走线，手改后持久保存
@@ -46,7 +46,7 @@
 - **手动确认**：每条推断 FK 都能在面板上接受 / 拒绝，决策实时反映在图上
 - **工作区存档**：导出完整评审现场（SQL、决策、批注、布局、视口和回收站）；支持密码加密、旧版未加密存档和多个存档合并导入
 - **明暗主题**：跟随系统 / 强制亮色 / 强制暗色
-- **按需加载与性能门禁**：Cytoscape (~600 KB) 经 React.lazy + manualChunks 拆出独立 chunk；仓库内置可复现性能基准、交互 E2E 与 CI 性能预算
+- **按需加载与性能门禁**：Cytoscape 与 ELK 布局内核（~449 KB gzip）均经懒加载与 `manualChunks` 拆出独立异步 chunk，首屏空画布零额外负担；仓库内置可复现性能基准、Playwright 交互 E2E 与 CI 性能预算
 
 ## 三种用法
 
@@ -88,9 +88,9 @@ bun run preview
 | 产物       | 命令                   | 输出                                                          | 适用场景                                                            |
 | ---------- | ---------------------- | ------------------------------------------------------------- | ------------------------------------------------------------------- |
 | **标准**   | `bun run build`        | `dist/`（多个 chunk + HTML + CSS）                            | HTTP 部署（GitHub Pages / Vercel / nginx / 内网 / 子路径托管均可）  |
-| **单文件** | `bun run build:single` | `dist-single/er-diagram-viewer.html`（~900 KB，gzip ~280 KB） | **双击即用、邮件 / U 盘分发、`file://` 离线打开**——零依赖、零服务器 |
+| **单文件** | `bun run build:single` | `dist-single/er-diagram-viewer.html`（~2.4 MB，gzip ~760 KB） | **双击即用、邮件 / U 盘分发、`file://` 离线打开**——零依赖、零服务器 |
 
-单文件模式把所有 JS / CSS / 小图标内联进一个 HTML，代价是失去 Cytoscape 的懒加载（首次解析慢一些），换来"发一个文件就能让对方用"的便利。
+单文件模式把所有 JS / CSS / 小图标（含无 Worker 的 ELK 布局引擎）内联进一个 HTML，代价是失去 Cytoscape 与 ELK 的按需懒加载（产物体积更大、首次解析慢一些），换来"发一个文件就能让对方用"的便利。
 
 > 单文件产物可以直接拷给只想看 schema 的非技术同事，他们无需安装任何东西，浏览器双击就行。
 
@@ -180,9 +180,11 @@ bunx vitest run -t "matches user_id"
 ├── index.html                    # SPA 入口（含 SEO meta、JSON-LD、首屏 skeleton）
 ├── landing/
 │   └── index.html                # 产品宣传页（纯内联 CSS，GitHub Pages 根路径）
+├── Agent.md                      # 架构总览、不变量、协作约定与踩坑记录
 ├── CHANGELOG.md                  # 版本变更记录
 ├── docs/
 │   ├── SQL_PARSER.md             # 解析器规则与边界
+│   ├── elk-layout-upgrade.md     # ELK 布局内核迁移、Layer-1 升级与量化验收记录
 │   ├── palette-professional.md   # 沉稳配色设计与验证记录
 │   ├── roadmap.md                # 下一阶段产品与工程计划
 │   └── release-readiness.md      # 中期发版证据与准入清单
@@ -207,8 +209,8 @@ bunx vitest run -t "matches user_id"
 │   │   ├── buildGraph.ts         # Schema → cy elements + 尺寸测算 + 稳定 fkKey
 │   │   ├── style.ts              # cytoscape stylesheet
 │   │   ├── cyHandle.ts           # 模块级 cy 句柄 + 命令式视图 API + 撤销/重做栈
-│   │   ├── layout/               # runLayout + arrangeForPublication（dagre 分层）
-│   │   ├── routing/              # channelRoute / updateEdgeEndpoints / computeEndpointOffset
+│   │   ├── layout/               # runLayout / arrangeWithElk / hubDetection / placeIsolatedGrid / arrangeForPublication（dagre 兜底）
+│   │   ├── routing/              # elkRoute / channelRoute / updateEdgeEndpoints / computeEndpointOffset
 │   │   ├── selection/            # closedNeighborhood / deriveSelection / marquee / dragGroup
 │   │   └── overlay/              # TableOverlay / TableHeader / ColumnRow / RouteHandles / highlight
 │   ├── store/                    # Zustand 分片
@@ -232,14 +234,15 @@ bunx vitest run -t "matches user_id"
     └── pages.yml                 # main 推送：构建 SPA + 拷 landing → 部署 Pages
 ```
 
-技术栈：**Vite 7 + React 18 + TypeScript 5 + Tailwind 3 + Cytoscape.js 3**（布局用 `@dagrejs/dagre` 分层 + 自研正交布线）**+ Zustand 4**。Vitest 3 单元测试。生产构建按 chunk 切分：
+技术栈：**Vite 7 + React 18 + TypeScript 5 + Tailwind 3 + Cytoscape.js 3**（默认布局用 `elkjs` 分层正交 + 原生复合模块分块，保留 `@dagrejs/dagre` 运行时兜底与自研实时避障布线）**+ Zustand 4**。Vitest 3 单元测试 + Playwright E2E。生产构建按 chunk 切分：
 
-| chunk           | 大小（gzip） | 加载时机                     |
-| --------------- | ------------ | ---------------------------- |
-| `index` (app)   | ~30 KB       | 首屏                         |
-| `react-vendor`  | ~46 KB       | 首屏（与 app 并行下载）      |
-| `cytoscape`     | ~210 KB      | 首次有 schema 渲染时按需加载 |
-| `DiagramCanvas` | ~6 KB        | 同上                         |
+| chunk           | 大小（gzip） | 加载时机                       |
+| --------------- | ------------ | ------------------------------ |
+| `index` (app)   | ~71 KB       | 首屏                           |
+| `react-vendor`  | ~45 KB       | 首屏（与 app 并行下载）        |
+| `cytoscape`     | ~150 KB      | 首次有 schema 渲染时按需加载   |
+| `DiagramCanvas` | ~31 KB       | 同上                           |
+| `elk`           | ~449 KB      | 首次自动布局 / 重置布局时加载  |
 
 ## 测试
 
@@ -260,15 +263,19 @@ bun run test
 | `diagram/routing/channelRoute.test.ts`          | 正交布线：直连 / 绕行 / 侧向括号 / 线段编码                    |
 | `diagram/routing/assignTracks.test.ts`          | 连线分道：重合聚簇、内部段分车道、越表回退、批外边不动         |
 | `diagram/routing/routeMetrics.test.ts`          | 布线质量度量：交叉数 / 重合数                                  |
-| `diagram/routing/updateEdgeEndpoints.test.ts`   | 端点入坞 + 分道后布线的交叉/重合护栏                           |
+| `diagram/routing/updateEdgeEndpoints.test.ts`   | `elkRoute` 静态直通、端点入坞、分道护栏与实时回退              |
 | `diagram/routing/computeEndpointOffset.test.ts` | 端点坐标计算                                                   |
-| `diagram/layout/arrangeForPublication.test.ts`  | dagre 分层、边方向归一、孤立表不入 dagre、网格排布             |
+| `diagram/layout/arrangeWithElk.test.ts`         | ELK 端口挂接、原生模块分块、Hub 隔离、2-Cycle 直连与 0 穿卡校验 |
+| `diagram/layout/hubDetection.test.ts`           | 跨模块 Hub 识别、单模块星型排除与平行 FK 计数去重              |
+| `diagram/layout/placeIsolatedGrid.test.ts`      | 孤立表按模块分组排序与主图宽度对齐                             |
+| `diagram/layout/runLayout.test.ts`              | 异步布局生命周期、防竞态取消与真实 `.erreview` 存档兼容        |
+| `diagram/layout/arrangeForPublication.test.ts`  | dagre 兜底分层、边方向归一与权重整数缩放                       |
 | `diagram/selection/closedNeighborhood.test.ts`  | FK 闭邻域                                                      |
 | `diagram/selection/marquee.test.ts`             | 框选命中判定与修饰键求并                                       |
 | `diagram/selection/dragGroup.test.ts`           | 成组拖动的成员解析                                             |
 | `diagram/cyHandle.test.ts`                      | 撤销/重做快照栈                                                |
 
-改解析、推断、布线或布局规则时请同步加 / 改测试。UI 组件层目前**没有**自动化测试，端到端依赖人工跑 `bun run preview` 验证。测试文件与源码 colocate（同目录）。
+改解析、推断、布线或布局规则时请同步加 / 改 Vitest 单元测试；交互主链路与单文件 `file://` 回归由 `tests/e2e/` 下的 Playwright E2E（`bun run test:e2e`）覆盖。单元测试文件与源码 colocate（同目录）。
 
 ## 部署
 
@@ -286,23 +293,24 @@ bun run test
 
 ## 文档
 
-| 文档                                                         | 主题                                   |
-| ------------------------------------------------------------ | -------------------------------------- |
-| [docs/SQL_PARSER.md](docs/SQL_PARSER.md)                     | 解析器规则、支持/不支持的语法边界      |
-| [docs/release-readiness.md](docs/release-readiness.md)       | 中期发版证据、冒烟场景与准入条件       |
-| [docs/roadmap.md](docs/roadmap.md)                           | 下一阶段产品与工程计划                 |
-| [docs/palette-professional.md](docs/palette-professional.md) | 沉稳模块配色的设计约束与验证数据       |
-| [CHANGELOG.md](CHANGELOG.md)                                 | 版本变更记录                           |
-| [CLAUDE.md](CLAUDE.md)                                       | 架构总览、协作约定、踩坑记录、设计权衡 |
+| 文档                                                         | 主题                                             |
+| ------------------------------------------------------------ | ------------------------------------------------ |
+| [docs/SQL_PARSER.md](docs/SQL_PARSER.md)                     | 解析器规则、支持/不支持的语法边界                |
+| [docs/elk-layout-upgrade.md](docs/elk-layout-upgrade.md)     | ELK 布局内核迁移、Layer-1 升级与量化验收记录     |
+| [docs/release-readiness.md](docs/release-readiness.md)       | 中期发版证据、冒烟场景与准入条件                 |
+| [docs/roadmap.md](docs/roadmap.md)                           | 下一阶段产品与工程计划                           |
+| [docs/palette-professional.md](docs/palette-professional.md) | 沉稳模块配色的设计约束与验证数据                 |
+| [CHANGELOG.md](CHANGELOG.md)                                 | 版本变更记录                                     |
+| [Agent.md](Agent.md)                                         | 架构总览、协作约定、踩坑记录、设计权衡           |
 
 ## 已知限制 / 后续
 
 - PG `COMMENT ON` 解析（有 warning，但不进入 schema）
 - 复合主键 / 复合外键：解析层支持，但推断引擎只处理单列主键的目标表
-- UI 层零测试（Toolbar、Sidebar、Dialog 都没单测，重构这些区块时只靠 typecheck 兜底）
-- 超大 schema（数百张表）首次 dagre 布局仍有可感知耗时
+- UI 组件层暂无细粒度组件单测（主链路与交互回归依赖 Playwright E2E 与性能门禁）
+- 超大 schema（数百张表）初次异步 ELK 布局仍在主线程执行（已按节点/边规模自适应降级搜索深度以控制耗时）
 
-架构总览、踩坑记录与设计权衡参见 [CLAUDE.md](CLAUDE.md)，历史变更参见 [CHANGELOG.md](CHANGELOG.md)。
+架构总览、踩坑记录与设计权衡参见 [Agent.md](Agent.md)，历史变更参见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 协议
 

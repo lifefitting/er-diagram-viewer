@@ -20,6 +20,7 @@ import {
 import { assignTracks, type TrackRoute } from './assignTracks';
 import { countCrossings, countOverlaps } from './routeMetrics';
 import { buildObstacleGrid, queryObstacleGrid } from './obstacleGrid';
+import { isElkRouteValid, type ElkEdgeRoute } from './elkRoute';
 import { startRuntimeMeasure } from '../../performance/runtimeMeasure';
 
 /** Minimum vertical port offset for the stacked/bracket treatment to apply. */
@@ -41,8 +42,13 @@ const routeCache = new WeakMap<Core, Map<string, Pt[]>>();
 /** One computed-but-not-yet-written route. */
 export interface RouteEntry {
   pts: Pt[];
-  /** False for manual overrides and self-loops — post-passes must not touch them. */
+  /** False for manual overrides, self-loops, and ELK static routes — track
+   *  assignment must not move them. */
   movable: boolean;
+  /** Whether shared endpoints on the same field row may fan slightly inside the
+   *  row height (true for auto and ELK routes; false for manual overrides and
+   *  self-loops). Defaults to `movable` when omitted. */
+  spreadDock?: boolean;
   srcId: string;
   tgtId: string;
   /** Endpoint offsets from each node's center; must stay in sync with pts[0]/pts[last]. */
@@ -70,7 +76,7 @@ export function spreadSharedDocks(entries: RouteEntry[]): void {
 function spreadEnd(entries: RouteEntry[], end: 'src' | 'tgt'): void {
   const groups = new Map<string, RouteEntry[]>();
   for (const en of entries) {
-    if (!en.movable || en.pts.length < 3) continue;
+    if (!(en.spreadDock ?? en.movable) || en.pts.length < 3) continue;
     const p = end === 'src' ? en.pts[0] : en.pts[en.pts.length - 1];
     const off = end === 'src' ? en.srcOff : en.tgtOff;
     const nodeId = end === 'src' ? en.srcId : en.tgtId;
@@ -214,6 +220,7 @@ export function updateEdgeEndpoints(
     let srcOff: { x: number; y: number };
     let tgtOff: { x: number; y: number };
     let movable = true;
+    let spreadDock = true;
     let obstaclesUsed: Rect[] | null = null;
 
     if (src.id() === tgt.id()) {
@@ -222,6 +229,7 @@ export function updateEdgeEndpoints(
       // U-shape out and back, docked at the two field rows. The U depth is a
       // visual signature — excluded from the track post-pass.
       movable = false;
+      spreadDock = false;
       const side: 'left' | 'right' = e.data('loopSide') === 'left' ? 'left' : 'right';
       srcOff = computeEndpointOffset(srcY, srcCollapsed, srcW, srcH, side);
       tgtOff = computeEndpointOffset(tgtY, tgtCollapsed, tgtW, tgtH, side);
@@ -294,68 +302,103 @@ export function updateEdgeEndpoints(
         srcOff = overrideSrcOff;
         tgtOff = overrideTgtOff;
         movable = false; // hand-edited routes are sacred
+        spreadDock = false;
       } else {
-        let routed: Pt[] | null = null;
-        let srcSide: 'left' | 'right';
-        let tgtSide: 'left' | 'right';
-
-        // Vertically-stacked: the cards' x-ranges OVERLAP (gapX < 0) so there's
-        // no horizontal gutter between them — route a same-side 2-bend bracket
-        // out through the side margin. Side-by-side cards (gapX >= 0, even a
-        // small gap) fall through to the direct route instead; a bracket there
-        // would have to draw the far card's leg back across the near card (which
-        // is excluded from `obstacles`, so the crossing wouldn't be caught).
-        if (gapX < 0 && Math.abs(sy - ty) > VERTICAL_OFFSET) {
-          const bracket = sideBracketRoute(sy, ty, srcSpan, tgtSpan, SIDE_MARGIN, obstacles);
-          if (bracket) {
-            routed = bracket.points;
-            srcSide = bracket.side;
-            tgtSide = bracket.side;
+        const elkCandidate = !liveRoute
+          ? (e.data('elkRoute') as ElkEdgeRoute | undefined)
+          : undefined;
+        let elkApplied = false;
+        if (elkCandidate) {
+          const elkSrcOff = computeEndpointOffset(
+            srcY,
+            srcCollapsed,
+            srcW,
+            srcH,
+            elkCandidate.srcSide,
+          );
+          const elkTgtOff = computeEndpointOffset(
+            tgtY,
+            tgtCollapsed,
+            tgtW,
+            tgtH,
+            elkCandidate.tgtSide,
+          );
+          if (isElkRouteValid(elkCandidate, srcPos, elkSrcOff, tgtPos, elkTgtOff)) {
+            // Clone points so later passes never mutate the cached ELK route.
+            pts = elkCandidate.points.map((p) => ({ x: p.x, y: p.y }));
+            srcOff = { x: elkCandidate.srcDockOff.x, y: elkCandidate.srcDockOff.y };
+            tgtOff = { x: elkCandidate.tgtDockOff.x, y: elkCandidate.tgtDockOff.y };
+            // ELK already assigned globally optimal orthogonal lanes and fanned
+            // shared column ports — keep both ends and interior segments intact.
+            movable = false;
+            spreadDock = false;
+            elkApplied = true;
           }
         }
 
-        if (routed) {
-          srcOff = computeEndpointOffset(srcY, srcCollapsed, srcW, srcH, srcSide!);
-          tgtOff = computeEndpointOffset(tgtY, tgtCollapsed, tgtW, tgtH, tgtSide!);
-          pts = routed;
-        } else {
-          // Horizontal relationship: exit toward the peer, then prefer the
-          // minimal-bend direct route (2 bends) when it clears every other card;
-          // only fall back to dagre's channel waypoints when a card blocks it.
-          const dxNode = tgtPos.x - srcPos.x;
-          srcSide = dxNode >= 0 ? 'right' : 'left';
-          tgtSide = dxNode >= 0 ? 'left' : 'right';
-          srcOff = computeEndpointOffset(srcY, srcCollapsed, srcW, srcH, srcSide);
-          tgtOff = computeEndpointOffset(tgtY, tgtCollapsed, tgtW, tgtH, tgtSide);
-          const sx = srcPos.x + srcOff.x;
-          const tx = tgtPos.x + tgtOff.x;
-          const direct = directOrthogonalRoute({ x: sx, y: sy }, { x: tx, y: ty }, obstacles);
-          if (direct) {
-            pts = direct;
-          } else if (liveRoute) {
-            // Interactive pass: route around the cards from the live ports so the
-            // connector follows the dragged node. The endpoint cards + exit
-            // directions let the router keep a horizontal stub at each field row
-            // and stay clear of the cards' own borders — without them a detour
-            // may drop vertically flush along a card edge, hiding which field it
-            // docks to. A live-midpoint H-V-H is the last resort if even the
-            // detour is boxed in (still node-relative).
-            const detour = detourRoute({ x: sx, y: sy }, { x: tx, y: ty }, obstacles, {
-              srcRect: rectById.get(src.id()),
-              tgtRect: rectById.get(tgt.id()),
-              srcDir: srcSide === 'right' ? 1 : -1,
-              tgtDir: tgtSide === 'right' ? 1 : -1,
-            });
-            pts =
-              detour ??
-              orthogonalize([
-                { x: sx, y: sy },
-                { x: tx, y: ty },
-              ]);
+        if (!elkApplied) {
+          let routed: Pt[] | null = null;
+          let srcSide: 'left' | 'right';
+          let tgtSide: 'left' | 'right';
+
+          // Vertically-stacked: the cards' x-ranges OVERLAP (gapX < 0) so there's
+          // no horizontal gutter between them — route a same-side 2-bend bracket
+          // out through the side margin. Side-by-side cards (gapX >= 0, even a
+          // small gap) fall through to the direct route instead; a bracket there
+          // would have to draw the far card's leg back across the near card (which
+          // is excluded from `obstacles`, so the crossing wouldn't be caught).
+          if (gapX < 0 && Math.abs(sy - ty) > VERTICAL_OFFSET) {
+            const bracket = sideBracketRoute(sy, ty, srcSpan, tgtSpan, SIDE_MARGIN, obstacles);
+            if (bracket) {
+              routed = bracket.points;
+              srcSide = bracket.side;
+              tgtSide = bracket.side;
+            }
+          }
+
+          if (routed) {
+            srcOff = computeEndpointOffset(srcY, srcCollapsed, srcW, srcH, srcSide!);
+            tgtOff = computeEndpointOffset(tgtY, tgtCollapsed, tgtW, tgtH, tgtSide!);
+            pts = routed;
           } else {
-            // Static (layout/export) pass: dock to dagre's channel waypoints.
-            const waypoints = (e.data('dagreWaypoints') as Pt[] | undefined) ?? [];
-            pts = orthogonalize([{ x: sx, y: sy }, ...waypoints, { x: tx, y: ty }]);
+            // Horizontal relationship: exit toward the peer, then prefer the
+            // minimal-bend direct route (2 bends) when it clears every other card;
+            // only fall back to dagre's channel waypoints when a card blocks it.
+            const dxNode = tgtPos.x - srcPos.x;
+            srcSide = dxNode >= 0 ? 'right' : 'left';
+            tgtSide = dxNode >= 0 ? 'left' : 'right';
+            srcOff = computeEndpointOffset(srcY, srcCollapsed, srcW, srcH, srcSide);
+            tgtOff = computeEndpointOffset(tgtY, tgtCollapsed, tgtW, tgtH, tgtSide);
+            const sx = srcPos.x + srcOff.x;
+            const tx = tgtPos.x + tgtOff.x;
+            const direct = directOrthogonalRoute({ x: sx, y: sy }, { x: tx, y: ty }, obstacles);
+            if (direct) {
+              pts = direct;
+            } else if (liveRoute) {
+              // Interactive pass: route around the cards from the live ports so the
+              // connector follows the dragged node. The endpoint cards + exit
+              // directions let the router keep a horizontal stub at each field row
+              // and stay clear of the cards' own borders — without them a detour
+              // may drop vertically flush along a card edge, hiding which field it
+              // docks to. A live-midpoint H-V-H is the last resort if even the
+              // detour is boxed in (still node-relative).
+              const detour = detourRoute({ x: sx, y: sy }, { x: tx, y: ty }, obstacles, {
+                srcRect: rectById.get(src.id()),
+                tgtRect: rectById.get(tgt.id()),
+                srcDir: srcSide === 'right' ? 1 : -1,
+                tgtDir: tgtSide === 'right' ? 1 : -1,
+              });
+              pts =
+                detour ??
+                orthogonalize([
+                  { x: sx, y: sy },
+                  { x: tx, y: ty },
+                ]);
+            } else {
+              // Static (layout/export) pass: dock to dagre's channel waypoints.
+              const waypoints = (e.data('dagreWaypoints') as Pt[] | undefined) ?? [];
+              pts = orthogonalize([{ x: sx, y: sy }, ...waypoints, { x: tx, y: ty }]);
+            }
           }
         }
       }
@@ -363,7 +406,15 @@ export function updateEdgeEndpoints(
 
     writes.push({
       e,
-      entry: { pts, movable, srcId: src.id(), tgtId: tgt.id(), srcOff, tgtOff },
+      entry: {
+        pts: pts!,
+        movable,
+        spreadDock,
+        srcId: src.id(),
+        tgtId: tgt.id(),
+        srcOff: srcOff!,
+        tgtOff: tgtOff!,
+      },
       obstacles: obstaclesUsed,
     });
   });

@@ -53,7 +53,7 @@ export default defineConfig(({ mode }) => {
     build: {
       target: 'es2022',
       sourcemap: false,
-      chunkSizeWarningLimit: isSingle ? 5000 : 600,
+      chunkSizeWarningLimit: isSingle ? 5000 : 1800,
       outDir: isSingle ? 'dist-single' : 'dist',
 
       // Terser instead of esbuild for an extra 2–5% squeeze. Pulled in via
@@ -89,6 +89,9 @@ export default defineConfig(({ mode }) => {
                 if (id.includes('node_modules')) {
                   if (id.includes('react') || id.includes('scheduler')) {
                     return 'react-vendor';
+                  }
+                  if (id.includes('elkjs')) {
+                    return 'elk';
                   }
                   if (id.includes('cytoscape') || id.includes('dagre')) {
                     return 'cytoscape';

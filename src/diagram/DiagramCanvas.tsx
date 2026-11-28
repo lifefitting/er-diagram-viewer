@@ -630,6 +630,10 @@ export function DiagramCanvas() {
   // change), so a visibility-only rebuild (FK accept/reject, showLowConfidence)
   // preserves the user's card-move undo stack.
   const historyNodeSetRef = useRef<string>('');
+  // Monotonic cancellation token for async ELK layout runs. Bumped on every
+  // rebuild, relayout, and unmount so a slow/superseded layout Promise can
+  // never overwrite newer state or touch a destroyed cytoscape instance.
+  const layoutRunIdRef = useRef(0);
 
   // Mount cytoscape once.
   useEffect(() => {
@@ -748,14 +752,24 @@ export function DiagramCanvas() {
     };
     const relayout = () => {
       if (cy.nodes().length === 0) return;
-      // A fresh layout re-canonicalises positions → static channels again, and
-      // is a hard history reset (can't undo past a relayout).
-      manualMoveRef.current = false;
-      useApp.getState().clearAllManualRoutes(); // hand-edited routes are meaningless after re-layout
-      runLayout(cy);
-      persistLayout(cy); // 重置布局 saves the new auto-layout so refresh keeps it
-      resetHistory();
-      seedHistory(captureSnapshot(cy, tableWidthsRef.current, manualMoveRef.current));
+      const runId = ++layoutRunIdRef.current;
+      return runLayout(cy, {
+        collapsed: collapsedRef.current,
+        tableById: tableByIdRef.current,
+        display: displayRef.current,
+        isStale: () => runId !== layoutRunIdRef.current || cy.destroyed(),
+        onBeforeCommit: () => {
+          // A fresh layout re-canonicalises positions → static ELK channels again,
+          // and clears hand-edited routes before layoutstop runs updateEdgeEndpoints.
+          manualMoveRef.current = false;
+          useApp.getState().clearAllManualRoutes();
+        },
+      }).then((applied) => {
+        if (!applied || runId !== layoutRunIdRef.current || cy.destroyed()) return;
+        persistLayout(cy); // 重置布局 saves the new auto-layout so refresh keeps it
+        resetHistory();
+        seedHistory(captureSnapshot(cy, tableWidthsRef.current, manualMoveRef.current));
+      });
     };
     bindView({
       cy,
@@ -1023,6 +1037,8 @@ export function DiagramCanvas() {
     // its own closure — the Set object never changes, only its members do.
     const cleanups = dragCleanups.current;
     return () => {
+      // Invalidate any in-flight async layout before destroying cy.
+      layoutRunIdRef.current += 1;
       // Tear down any in-flight drag's window listeners first, so a mid-drag
       // unmount can't fire onMove against the destroyed cy (snapshot the set —
       // each teardown deletes itself).
@@ -1125,6 +1141,7 @@ export function DiagramCanvas() {
   useEffect(() => {
     const cy = cyRef.current;
     if (!cy) return;
+    const runId = ++layoutRunIdRef.current;
     if (!schema) {
       cy.elements().remove();
       positionsRef.current = [];
@@ -1178,19 +1195,97 @@ export function DiagramCanvas() {
       if (p) n.position(p);
       else newlyAdded.push(n);
     });
+    const finalizeRebuild = (routingAlreadyUpdated = false) => {
+      // One-shot camera restore: only on the first build after a (re)mount. On a
+      // refresh the saved viewport is non-null → reproduce the exact prior screen
+      // (instant, no animation). On a fresh import `setSql` nulled it → skip and
+      // keep the auto-fit. The guard flips regardless so later mid-session
+      // rebuilds never re-snap the camera. The saved pan is applied VERBATIM (no
+      // clampPan): it was a legal camera when saved, and clamping it here can
+      // shift it a few px off the saved view (defeating the "exact prior screen"
+      // guarantee). The pan/zoom this fires re-persists the same value (idempotent).
+      if (!viewportRestoredRef.current) {
+        viewportRestoredRef.current = true;
+        const v = useApp.getState().viewport;
+        if (v) {
+          cy.zoom(v.zoom);
+          cy.pan({ x: v.x, y: v.y });
+        } else if (useApp.getState().workspaceGroups.length > 1) {
+          // A merged import deliberately has no single winning camera. Start at
+          // an overview; the view menu exposes one-click focus for every source.
+          cy.fit(undefined, 60);
+        }
+      }
+      // After (re)building the elements, force a full endpoint refresh so the
+      // new edges aren't stuck on the placeholder `outside-to-node` value. Skip
+      // when `runLayout` just emitted `layoutstop` (which already routed all
+      // edges in the same pass).
+      if (!routingAlreadyUpdated) {
+        updateEdgeEndpoints(
+          cy,
+          cy.edges(),
+          collapsedRef.current,
+          tableByIdRef.current,
+          displayRef.current,
+          manualMoveRef.current,
+          useApp.getState().manualRoutes,
+        );
+      }
+      syncOverlaysRef.current?.(true);
+      setPositionRevision((revision) => revision + 1);
+      // Color the freshly-built edges for the current theme (no flash of the
+      // light/invisible color before the theme effect below would run).
+      applyEdgeTheme(cy, isDarkRef.current);
+      // Drop route overrides whose edge no longer exists (edited SQL etc.). Safe
+      // to prune against the live cy edges only because deleting a table already
+      // clears its edges' overrides (see hideTables).
+      useApp.getState().pruneManualRoutes(cy.edges().map((e) => e.data('fkKey') as string));
+      // Reset history only when the node SET actually changed. Undo snapshots
+      // reference node ids, so they stay valid across a visibility-only rebuild
+      // (FK accept/reject, showLowConfidence toggle) — the user keeps their
+      // card-move undo stack. A schema edit / table delete changes the set →
+      // reset + re-baseline to the freshly built layout.
+      const nodeSetKey = cy
+        .nodes()
+        .map((n) => n.id())
+        .sort()
+        .join('|');
+      if (nodeSetKey !== historyNodeSetRef.current) {
+        historyNodeSetRef.current = nodeSetKey;
+        resetHistory();
+        seedHistory(captureSnapshot(cy, tableWidthsRef.current, manualMoveRef.current));
+      }
+    };
+
     if (newlyAdded.length === cy.nodes().length) {
-      // Nothing to restore → fresh auto-layout (static dagre channels).
+      // Nothing to restore → fresh auto-layout (static ELK orthogonal channels).
       manualMoveRef.current = false;
       if (cy.nodes().length > 0) {
-        runLayout(cy);
-        persistLayout(cy);
+        if (freshImport) {
+          // Drop overlays of the replaced schema while ELK computes the fresh
+          // positions so stale cards can't linger or receive clicks mid-layout.
+          positionsRef.current = [];
+          overlayGeometryRef.current.clear();
+          setPositions([]);
+        }
+        void runLayout(cy, {
+          collapsed: collapsedRef.current,
+          tableById: tableByIdRef.current,
+          display: displayRef.current,
+          isStale: () => runId !== layoutRunIdRef.current || cy.destroyed(),
+        }).then((applied) => {
+          if (!applied || runId !== layoutRunIdRef.current || cy.destroyed()) return;
+          persistLayout(cy);
+          finalizeRebuild(true);
+        });
+        return;
       }
       // 0 nodes (everything recycle-binned): skip persistLayout — it would
       // overwrite `nodePositions` with {}, losing the arrangement that restore
       // relies on AND making the store look like a fresh import (see above).
     } else {
       // Some positions restored — treat as a manual layout so blocked edges use
-      // the live obstacle-avoiding detour (a restored layout has no dagre
+      // the live obstacle-avoiding detour (a restored layout has no ELK/dagre
       // channels baked on its edges).
       manualMoveRef.current = true;
       if (newlyAdded.length > 0) {
@@ -1234,62 +1329,7 @@ export function DiagramCanvas() {
         showConnectNotice(`已保留现有布局，${newlyAdded.length} 张新增表已放到右侧`, 'ok');
       }
     }
-    // One-shot camera restore: only on the first build after a (re)mount. On a
-    // refresh the saved viewport is non-null → reproduce the exact prior screen
-    // (instant, no animation). On a fresh import `setSql` nulled it → skip and
-    // keep the auto-fit. The guard flips regardless so later mid-session
-    // rebuilds never re-snap the camera. The saved pan is applied VERBATIM (no
-    // clampPan): it was a legal camera when saved, and clamping it here can
-    // shift it a few px off the saved view (defeating the "exact prior screen"
-    // guarantee). The pan/zoom this fires re-persists the same value (idempotent).
-    if (!viewportRestoredRef.current) {
-      viewportRestoredRef.current = true;
-      const v = useApp.getState().viewport;
-      if (v) {
-        cy.zoom(v.zoom);
-        cy.pan({ x: v.x, y: v.y });
-      } else if (useApp.getState().workspaceGroups.length > 1) {
-        // A merged import deliberately has no single winning camera. Start at
-        // an overview; the view menu exposes one-click focus for every source.
-        cy.fit(undefined, 60);
-      }
-    }
-    // After (re)building the elements, force a full endpoint refresh so the
-    // new edges aren't stuck on the placeholder `outside-to-node` value. If the
-    // user had manually arranged the (preserved) positions, keep routing live.
-    updateEdgeEndpoints(
-      cy,
-      cy.edges(),
-      collapsedRef.current,
-      tableByIdRef.current,
-      displayRef.current,
-      manualMoveRef.current,
-      useApp.getState().manualRoutes,
-    );
-    syncOverlaysRef.current?.(true);
-    setPositionRevision((revision) => revision + 1);
-    // Color the freshly-built edges for the current theme (no flash of the
-    // light/invisible color before the theme effect below would run).
-    applyEdgeTheme(cy, isDarkRef.current);
-    // Drop route overrides whose edge no longer exists (edited SQL etc.). Safe
-    // to prune against the live cy edges only because deleting a table already
-    // clears its edges' overrides (see hideTables).
-    useApp.getState().pruneManualRoutes(cy.edges().map((e) => e.data('fkKey') as string));
-    // Reset history only when the node SET actually changed. Undo snapshots
-    // reference node ids, so they stay valid across a visibility-only rebuild
-    // (FK accept/reject, showLowConfidence toggle) — the user keeps their
-    // card-move undo stack. A schema edit / table delete changes the set →
-    // reset + re-baseline to the freshly built layout.
-    const nodeSetKey = cy
-      .nodes()
-      .map((n) => n.id())
-      .sort()
-      .join('|');
-    if (nodeSetKey !== historyNodeSetRef.current) {
-      historyNodeSetRef.current = nodeSetKey;
-      resetHistory();
-      seedHistory(captureSnapshot(cy, tableWidthsRef.current, manualMoveRef.current));
-    }
+    finalizeRebuild(false);
     // NB: tableWidths intentionally not in deps — width drags are committed
     // via direct cy mutation in `onTableResize` to avoid a full element
     // rebuild (which would reset edge classes/positions). The next schema

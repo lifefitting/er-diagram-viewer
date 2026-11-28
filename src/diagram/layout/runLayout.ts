@@ -1,22 +1,52 @@
 import type { Core } from 'cytoscape';
 import { arrangeForPublication } from './arrangeForPublication';
-import { measureRuntimeStage } from '../../performance/runtimeMeasure';
+import { applyElkLayout, computeElkLayout, type ElkLayoutContext } from './arrangeWithElk';
+import { startRuntimeMeasure } from '../../performance/runtimeMeasure';
+
+export interface RunLayoutOptions extends ElkLayoutContext {
+  /** Checked after awaiting async ELK and before mutating `cy`. */
+  isStale?: () => boolean;
+  /** Runs synchronously right before committing positions/routes onto `cy`. */
+  onBeforeCommit?: () => void;
+}
 
 /**
- * Publication-grade layered (LR) layout with orthogonal channel routing. dagre
- * ranks tables into columns whose wide gaps act as routing channels and
- * stashes per-edge channel waypoints; updateEdgeEndpoints (fired by the
- * `layoutstop` event below) docks them to field-row ports and orthogonalises,
- * so no connector crosses a card. The fit frames the whole diagram (see
- * `fitWithZoomClamp`).
+ * Publication-grade layered (LR) layout powered by ELK (`elkjs`) with
+ * port-aware orthogonal channel routing. Falls back automatically to dagre
+ * (`arrangeForPublication`) if ELK fails unexpectedly so the canvas never
+ * blanks out.
+ *
+ * Returns `true` when the layout was committed, or `false` if superseded by a
+ * newer run / unmount while ELK was computing.
  */
-export function runLayout(cy: Core) {
-  measureRuntimeStage('er:layout:arrange', () => arrangeForPublication(cy));
-  // arrangeForPublication writes node positions directly rather than running a
+export async function runLayout(cy: Core, options: RunLayoutOptions = {}): Promise<boolean> {
+  const finishMeasure = startRuntimeMeasure('er:layout:arrange');
+  try {
+    if (options.isStale?.() || cy.destroyed()) return false;
+    let computed: Awaited<ReturnType<typeof computeElkLayout>> = null;
+    let elkFailed = false;
+    try {
+      computed = await computeElkLayout(cy, options);
+    } catch (err) {
+      elkFailed = true;
+      console.warn('[layout] ELK layout failed, falling back to dagre:', err);
+    }
+    if (options.isStale?.() || cy.destroyed()) return false;
+    options.onBeforeCommit?.();
+    if (elkFailed) {
+      arrangeForPublication(cy);
+    } else if (computed) {
+      applyElkLayout(cy, computed.built, computed.extracted);
+    }
+  } finally {
+    finishMeasure();
+  }
+  // Both ELK and dagre write node positions directly rather than running a
   // cy.layout(), so cytoscape doesn't fire `layoutstop` on its own. Emit it
   // ourselves so the canvas's endpoint-refresh handler still runs.
   cy.emit('layoutstop');
   fitWithZoomClamp(cy);
+  return true;
 }
 
 /**

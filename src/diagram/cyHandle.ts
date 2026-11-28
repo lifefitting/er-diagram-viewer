@@ -31,7 +31,7 @@ export interface LayoutSnapshot {
  *  no cytoscape type leaks into this module; callers cast via `getCy<Core>()`. */
 export interface CyView {
   cy: unknown;
-  relayout: () => void;
+  relayout: () => void | Promise<void>;
   fit: () => void;
   resetZoom: () => void;
   /** Move to the next fixed zoom stop while keeping the viewport center fixed. */
@@ -112,8 +112,8 @@ export function getCy<T = unknown>(): T | null {
 
 /** Trigger a fresh layout on the current graph. No-op while the canvas isn't
  *  mounted — toolbar buttons stay clickable but harmless during Suspense. */
-export function relayoutCurrent(): void {
-  view?.relayout();
+export function relayoutCurrent(): void | Promise<void> {
+  return view?.relayout();
 }
 
 /** Bind the apply-fn (writes a snapshot back into cy) + the flags callback
