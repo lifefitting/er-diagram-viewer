@@ -149,7 +149,7 @@ const typeMatch = rest.match(/^([A-Za-z][A-Za-z0-9_]*)\s*(\([^)]*\))?/);
 | `CHARACTER` / `BIT` | `VARYING(n)?` | `CHARACTER VARYING(255)` |
 | `TIMESTAMP` / `TIME` | `WITH(OUT)? TIME ZONE` | `TIMESTAMP WITH TIME ZONE` |
 
-为什么不一次性扩主正则吃两个词：因为 `id BIGINT NOT NULL` 会被吞成"type = BIGINT NOT"——`NOT` 是约束关键字，不能吃。这是 CLAUDE.md 里也写了的红线坑。
+为什么不一次性扩主正则吃两个词：因为 `id BIGINT NOT NULL` 会被吞成"type = BIGINT NOT"——`NOT` 是约束关键字，不能吃。这是 Agent.md 里也写了的红线坑。
 
 **Inline `REFERENCES`** 的处理在 `detectInlineColumnRef`，它在 `parser/index.ts` 里**额外**对每行调用一次：
 

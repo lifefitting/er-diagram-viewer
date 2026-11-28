@@ -5,6 +5,36 @@
 
 ## [Unreleased]
 
+## [0.4.0] — 2026-11-28
+
+将默认自动布局引擎从 `dagre` 升级为 `elkjs`（ELK 分层正交 + 原生复合模块分块 + 跨模块 Hub 治理 + 端口感知直通布线），在保持 `PERSIST_VERSION = 2`、`ARCHIVE_VERSION = 1` 与全部旧存档零破坏兼容的前提下，大幅降低复杂生产 schema 的连线交叉与模块互叠。
+
+### 布局与布线引擎
+
+- **ELK 异步分层正交内核**（`src/diagram/layout/arrangeWithElk.ts` / `runLayout.ts`）：以 worker-free `elkjs/lib/elk.bundled.js` 替换默认首次自动布局与「重置布局」内核，支持 `layoutRunIdRef` 单调取消令牌防并发竞态；运行时若 ELK 异常则自动降级回 `arrangeForPublication`（`dagre`）兜底，永不白屏。
+- **原生复合模块分块布局**：对多表非 Hub 业务模块启用 ELK 原生复合容器（`elk.hierarchyHandling: 'INCLUDE_CHILDREN'`），并递归转换复合子节点与容器相对边路径到全局 Cytoscape 坐标系；单模块图保持扁平以消除额外开销。
+- **跨模块 Hub 超级表隔离与降权**（`src/diagram/layout/hubDetection.ts`）：自动识别跨 ≥3 个模块且被 ≥6 张独立表引用的共享基础表（如真实 86 表业务库中的 `Zone` / `Service` / `Icon`），将其脱离普通业务模块容器置顶层布局并降低跨模块拉力，同时排除单模块星型拓扑与平行外键计数膨胀。
+- **字段端口精准挂接与正交直通**（`src/diagram/routing/elkRoute.ts` / `updateEdgeEndpoints.ts`）：按 `columnRowOffsets` 为每条跨表 FK 挂接精确 `FIXED_POS` 字段端口，静态态直通复用 ELK 全局正交折线；对共享列端口执行两阶段无偏排序与几何槽位精修（消除父表端口外剪刀叉），对双向 2-Cycle 改走相对内侧直连；拖动、调宽、折叠、显示项切换、手改路线与旧存档恢复仍自动回退既有实时避障布线。
+- **孤立表按模块分组对齐**（`src/diagram/layout/placeIsolatedGrid.ts`）：孤立表（含纯自环表）按 `moduleKey` 与表名稳定分组排序，并按主图宽度 `mainMaxX` 自适应展开排布，消除颜色随机散落与冗余纵向留白。
+
+### 质量与性能验收
+
+- **量化布局提升**（全部测试场景均满足 `0` 卡片重叠、`0` 连线穿卡、100% 严格正交）：
+  - `sample_ecommerce`（14 表 / 14 边）：连线交叉 `15 → 0`（-100%），模块框互叠 `3/4 → 0/4`，均边距离 `782 → 605 px`。
+  - `demo_app`（86 表真实生产 schema）：原 SQL 连线交叉 `119 → 37`（-68.9%），存档态交叉 `96 → 32`（-66.7%），非 Hub 业务模块框互叠由 `18/10`（存档态 `23/10`）全部降至 `0/10`。
+  - `perf_hub`（100 表星型）：交叉 `480 → 0`（-100%）；`perf_dense`（80 表 / 234 边）：交叉 `354 → 250`（-29.4%），均边距离 `2119 → 676 px`。
+- **交互性能门禁**：7 场景 Playwright 基准（`small` / `medium` / `large` / `wide` / `hub` / `dense` / `incremental`）全部通过，`idleAnimations = 0`，平移与拖表中位 `p95 ≤ 26.2 ms`（预算 `≤ 34 ms`）。
+
+### 兼容性与构建产物
+
+- **零破坏兼容**：`PERSIST_VERSION = 2`、`ARCHIVE_VERSION = 1` 与持久化字段完全不变；既有 `.erreview` 存档（明文 / 加密 / 多工作区合并）、`sessionStorage` 刷新恢复、增量 SQL 与 FK 决策切换全程保持同步零重排。
+- **独立懒加载分包与离线单文件**：标准 HTTP 构建将 `elkjs` 拆为独立异步 chunk `elk`（gzip ~449 KB），首屏 `index`（~71 KB gzip）与 `react-vendor`（~45 KB gzip）零增量；单文件离线产物 `er-diagram-viewer.html` 因内联无 Worker 的 `elk.bundled.js` 增至 ~2.4 MB（gzip ~758 KB），完整支持 `file://` 离线运行。
+
+### 测试与文档
+
+- 单元测试扩充至 59 个文件 / 438 用例（新增 `hubDetection`、`placeIsolatedGrid`、`arrangeWithElk`、`runLayout` 与 `elkRoute` 覆盖）；Playwright E2E 扩充至 45 用例（新增 `elk-layout.spec.ts` 覆盖离线 `file://` 单文件与旧存档零重排还原）。
+- 将仓库根目录工程协作指南 `CLAUDE.md` 重命名为 `Agent.md`，并沉淀 ELK 升级工程记录至 [docs/elk-layout-upgrade.md](docs/elk-layout-upgrade.md)。
+
 ## [0.3.6] — 2026-09-12
 
 相较 `0.3.5`，本次版本集中修复大规模 ER 图的交互性能回归，并补齐可复现的性能基准与自动化门禁；工作区存档格式保持不变，旧存档继续兼容。
