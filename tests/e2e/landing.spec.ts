@@ -100,6 +100,8 @@ test('landing describes the merged features and real first-session entry paths',
   const updates = page.locator('#updates');
   for (const { label } of PALETTE_OPTIONS) await expect(updates).toContainText(label);
   for (const feature of [
+    'elkjs',
+    '模块分块',
     '非 Retina',
     '自定义模块',
     'HEX',
@@ -110,6 +112,9 @@ test('landing describes the merged features and real first-session entry paths',
   ]) {
     await expect(updates).toContainText(feature);
   }
+  const currentVersion = page.locator('#versions .tl-item.current');
+  await expect(currentVersion).toHaveCount(1);
+  await expect(currentVersion).toContainText(`v${version}`);
   await expect(page.locator('.start-paths li')).toHaveCount(3);
   await expect(page.locator('#quickstart')).toContainText('不显示新手引导');
   await expect(page.locator('.release-note')).toContainText('离线版功能以');

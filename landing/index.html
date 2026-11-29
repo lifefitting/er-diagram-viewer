@@ -10,7 +10,7 @@
     <title>ER Diagram Viewer — 把 SQL DDL 变成可评审的 ER 图</title>
     <meta
       name="description"
-      content="把 SQL DDL 变成可评审的 ER 图。查看示例、拖入 SQL 或恢复工作区，快速开始；推断关系、自定义模块、记录批注并导出文档。八套配色，大图流畅交互，纯前端、离线可用。"
+      content="把 SQL DDL 变成可评审的 ER 图。ELK 自动模块分块布局与行级正交布线，推断外键关系、自定义模块、记录批注并导出文档。八套配色，大图流畅交互，纯前端、离线可用。"
     />
     <meta name="keywords" content="ER图,ER Diagram,SQL DDL,数据库关系图,外键推断,数据库评审,Schema Review,评审报告,数据库设计说明文档,MySQL,PostgreSQL" />
     <meta name="author" content="ER Diagram Viewer" />
@@ -19,7 +19,7 @@
     <meta property="og:title" content="ER Diagram Viewer — 把 SQL DDL 变成可评审的 ER 图" />
     <meta
       property="og:description"
-      content="从一份 DDL 到完整评审现场：看清关系、组织模块、写下意见，带走文档与存档。新会话三入口引导，八套配色与自定义模块，画布移动实时帧率反馈。"
+      content="从一份 DDL 到完整评审现场：ELK 自动模块分块布局，看清关系、组织模块、写下意见，带走文档与存档。新会话三入口引导，八套配色与自定义模块，画布移动实时帧率反馈。"
     />
     <meta name="twitter:card" content="summary_large_image" />
 
@@ -577,7 +577,7 @@
       <!-- ============== HERO ============== -->
       <section class="hero" aria-labelledby="hero-title">
         <div class="container">
-          <a class="badge" href="#updates">v0.3.6 · 评审体验持续打磨 →</a>
+          <a class="badge" href="#updates">v0.4.0 · ELK 模块分块布局引擎上线 →</a>
           <h1 id="hero-title">
             把 SQL DDL 变成<br />
             <span class="accent">可评审的 ER 图</span>
@@ -634,24 +634,24 @@
       <section id="updates" class="updates" aria-labelledby="updates-title">
         <div class="container">
           <div class="section-head">
-            <div class="section-eyebrow">近期体验更新</div>
-            <h2 id="updates-title">更容易开始，也更适合长时间评审</h2>
-            <p class="section-lead">围绕进入工作区、阅读表结构、组织模块和移动画布，补齐日常使用中的细节。</p>
+            <div class="section-eyebrow">v0.4.0 · 近期体验更新</div>
+            <h2 id="updates-title">ELK 模块分块布局，导入即成清晰结构</h2>
+            <p class="section-lead">默认布局引擎升级为确定性 ELK，同步延续三入口上手、八套配色、自定义模块与大图流畅交互。</p>
           </div>
           <div class="updates-grid">
             <article class="update-card">
-              <span class="update-label">01 / 上手</span>
-              <h3>三种入口，直接开始</h3>
+              <span class="update-label">01 / 布局引擎</span>
+              <h3>ELK 模块分块，连线更少交叉</h3>
               <ul>
-                <li>新会话显示空画布引导：查看示例、拖入 SQL / DDL、拖入工作区存档。</li>
-                <li>当前标签页已有工作区时直接恢复，不再显示引导；示例只在你选择后加载。</li>
+                <li>默认布局引擎升级为纯本地、确定性的 <code>elkjs</code>：多表业务模块原生 Compound 分块、跨模块公共 Hub 表自动隔离去权，模块不再互相穿插。</li>
+                <li>行级精准端口、共享端口排序与 2-Cycle 直连路由大幅降低连线交叉（示例图 0 交叉、0 穿卡），孤立表按模块对齐主图宽度，异常自动回退 <code>dagre</code>，旧存档与离线单文件 100% 兼容。</li>
               </ul>
             </article>
             <article class="update-card">
-              <span class="update-label">02 / 阅读</span>
-              <h3>普通屏幕，也能看清字段</h3>
+              <span class="update-label">02 / 上手与阅读</span>
+              <h3>三入口直接开始，普通屏幕也清晰</h3>
               <ul>
-                <li>改善非 Retina 屏幕的文字虚化，兼顾缩放与不同显示密度，不改写保存的布局和视口。</li>
+                <li>新会话空画布提供查看示例、拖入 SQL / DDL 或工作区存档三入口，已有会话直接恢复；改善非 Retina 屏幕的文字虚化，不改写保存的布局和视口。</li>
                 <li>八套配色：沉稳、青瓷、暮光、高辨识、明快、柔和、大地、单色。同一配色内统一表头字色。</li>
               </ul>
             </article>
@@ -729,8 +729,8 @@
             </div>
             <div class="feature">
               <div class="feature-icon">✥</div>
-              <h3>精准布局 · 字段排序</h3>
-              <p>阅读模式锁定布局，编辑模式开放调整。<code>Alt</code> 水平移动、<code>Shift</code> 纵向精调；多选等宽、对齐、均匀分布配有 SVG 图标，字段名前的握柄可拖动排序。</p>
+              <h3>ELK 模块分块 · 精准精调</h3>
+              <p>默认 <code>elkjs</code> 原生模块分块与跨模块 Hub 隔离，孤立表按模块整齐对齐。阅读模式锁定布局，编辑模式支持 <code>Alt</code> / <code>Shift</code> 精调、多选对齐分布与字段拖序。</p>
             </div>
             <div class="feature">
               <div class="feature-icon">↻</div>
@@ -749,8 +749,8 @@
             </div>
             <div class="feature">
               <div class="feature-icon">◓</div>
-              <h3>连线微调 · 表格隐藏</h3>
-              <p>外键连线走正交折线、自动避开表体，可拖拽线段中点手动微调走向。<code>Delete</code> 把噪声表丢进左下角回收站、随时还原，导出同步排除。</p>
+              <h3>正交直通布线 · 表格隐藏</h3>
+              <p>按字段行精准挂接端口并直通输出 ELK 正交折线，拖动时自动切入实时避障，可拖拽线段中点微调走向。<code>Delete</code> 把噪声表丢进左下角回收站、随时还原，导出同步排除。</p>
             </div>
             <div class="feature">
               <div class="feature-icon">⌕</div>
@@ -836,10 +836,15 @@ bun run build:single <span class="c"># → ./dist-single/er-diagram-viewer.html<
                 <h4>续编而不推倒重来</h4>
                 <p>追加 SQL 保留布局、路由与评审记录；字段可拖拽排序，画布右键快控与六档缩放让日常操作更直接。版本从 v0.3.3 直接跃迁。</p>
               </div>
-              <div class="tl-item current">
+              <div class="tl-item">
                 <span class="tl-ver">v0.3.6</span><span class="tl-date">2026-09</span>
                 <h4>让大图重新跟手</h4>
                 <p>覆盖层按帧增量同步，拖动只重算受影响连线；交互期间实时反馈 FPS。三入口引导、普通屏幕文字优化与自定义模块配色，让评审更顺手。</p>
+              </div>
+              <div class="tl-item current">
+                <span class="tl-ver">v0.4.0</span><span class="tl-date">2026-11</span>
+                <h4>导入即成图，模块自然成簇</h4>
+                <p>默认升级为 ELK 分层正交布局：原生复合模块分块、跨模块 Hub 隔离、字段行精准端口与正交直通布线；异常回退 dagre，旧存档与离线单文件 100% 兼容。</p>
               </div>
             </div>
           </div>
